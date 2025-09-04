@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多文档编辑器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <!-- 引入Supabase客户端库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#3b82f6',
+                        secondary: '#1e40af',
+                        neutral: '#f1f5f9',
+                        sidebar: '#0f172a',
+                        'sidebar-active': '#1e293b',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style type="text/tailwindcss">
+        @layer utilities {
+            .content-auto {
+                content-visibility: auto;
+            }
+            .sidebar-item-hover {
+                @apply hover:bg-sidebar-active transition-all duration-200;
+            }
+            .editor-transition {
+                @apply transition-all duration-300 ease-in-out;
+            }
+            /* 自定义滚动条 */
+            .custom-scrollbar::-webkit-scrollbar {
+                width: 6px;
+            }
+            .custom-scrollbar::-webkit-scrollbar-track {
+                @apply bg-gray-100 dark:bg-gray-800;
+            }
+            .custom-scrollbar::-webkit-scrollbar-thumb {
+                @apply bg-gray-400 dark:bg-gray-600 rounded-full;
+            }
+            .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+                @apply bg-gray-500 dark:bg-gray-500;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 h-screen overflow-hidden flex flex-col">
+    <!-- 顶部导航 -->
+    <header class="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 py-3 px-4 shadow-sm z-10">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <i class="fa fa-files-o text-primary text-xl"></i>
+                <h1 class="text-xl font-bold text-gray-800 dark:text-white">多文档编辑器</h1>
+            </div>
+            <div class="flex items-center space-x-4">
+                <span id="global-save-status" class="text-sm text-gray-600 dark:text-gray-300 hidden md:flex items-center">
+                    <i class="fa fa-check-circle text-green-500 mr-1"></i>
+                    <span>自动保存中</span>
+                </span>
+                <button id="theme-toggle" class="p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-600 dark:text-gray-300 transition-all">
+                    <i class="fa fa-moon-o"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <div class="flex flex-1 overflow-hidden">
+        <!-- 左侧边栏 -->
+        <aside class="w-64 bg-sidebar dark:bg-gray-800 text-gray-300 flex flex-col h-full border-r border-gray-700 dark:border-gray-700 transition-all duration-300" id="sidebar">
+            <!-- 边栏标题 -->
+            <div class="p-4 border-b border-gray-700 dark:border-gray-700 flex justify-between items-center">
+                <h2 class="font-medium">共享文档列表</h2>
+                <button id="add-document" class="p-2 rounded hover:bg-sidebar-active dark:hover:bg-gray-700 transition-all group relative">
+                    <i class="fa fa-plus text-green-400"></i>
+                    <span class="absolute -top-8 left-1/2 transform -translate-x-1/2 bg-gray-800 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity shadow-md">
+                        新建文档
+                    </span>
+                </button>
+            </div>
+            
+            <!-- 文档列表 -->
+            <div id="document-list" class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
+                <!-- 文档项将通过JS动态生成 -->
+            </div>
+            
+            <!-- 边栏底部 -->
+            <div class="p-3 border-t border-gray-700 dark:border-gray-700 text-xs text-gray-400">
+                <p>所有文档保存在共享数据库中</p>
+            </div>
+        </aside>
+
+        <!-- 主编辑区域 -->
+        <main class="flex-1 overflow-y-auto bg-gray-50 dark:bg-gray-900 p-6 md:p-8 custom-scrollbar" id="editor-container">
+            <!-- 初始提示 -->
+            <div id="empty-state" class="h-full flex flex-col items-center justify-center text-gray-400 dark:text-gray-500">
+                <i class="fa fa-file-text-o text-6xl mb-4 opacity-30"></i>
+                <h2 class="text-xl mb-2">没有选中的文档</h2>
+                <p>从左侧边栏选择一个文档或创建新文档</p>
+                <button id="create-first-doc" class="mt-4 px-4 py-2 bg-primary text-white rounded-md hover:bg-secondary transition-all">
+                    <i class="fa fa-plus mr-2"></i>创建第一个文档
+                </button>
+            </div>
+            
+            <!-- 编辑器区域 (默认隐藏) -->
+            <div id="editor" class="max-w-4xl mx-auto hidden">
+                <input type="text" id="document-title" 
+                    placeholder="输入标题..." 
+                    class="w-full text-2xl md:text-3xl font-bold mb-6 pb-2 border-b border-gray-200 dark:border-gray-700 focus:outline-none focus:border-primary transition-all placeholder-gray-300 dark:placeholder-gray-500 text-gray-800 dark:text-white bg-transparent"
+                >
+                
+                <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm p-6 min-h-[50vh]">
+                    <textarea id="document-content" 
+                        placeholder="开始输入您的内容..." 
+                        class="w-full min-h-[50vh] text-gray-700 dark:text-gray-300 text-base leading-relaxed focus:outline-none resize-none placeholder-gray-300 dark:placeholder-gray-500 bg-transparent custom-scrollbar"
+                    ></textarea>
+                </div>
+                
+                <div class="mt-4 flex justify-between items-center text-sm text-gray-500 dark:text-gray-400">
+                    <div>
+                        <span id="char-count">0 个字</span>
+                    </div>
+                    <div>
+                        <span id="last-saved">最后保存: 从未</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- 右键菜单 -->
+    <div id="context-menu" class="fixed bg-white dark:bg-gray-800 shadow-lg rounded-md py-2 z-50 hidden border border-gray-200 dark:border-gray-700 min-w-[150px]">
+        <div class="px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer rename-option flex items-center">
+            <i class="fa fa-pencil mr-2 text-blue-500"></i>重命名
+        </div>
+        <div class="px-4 py-2 hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer delete-option flex items-center text-red-500">
+            <i class="fa fa-trash-o mr-2"></i>删除
+        </div>
+    </div>
+
+    <!-- 通知提示 -->
+    <div id="notification" class="fixed bottom-6 right-6 px-5 py-3 rounded-lg shadow-lg transform translate-y-20 opacity-0 transition-all duration-300 flex items-center gap-2 z-50"></div>
+
+    <script>
+        // 初始化Supabase客户端 - 请替换为您自己的Supabase项目信息
+        const supabaseUrl = 'https://sosuqhpyakrtmjgjrmts.supabase.co';
+        const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNvc3VxaHB5YWtydG1qZ2pybXRzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTY4MjA4MjQsImV4cCI6MjA3MjM5NjgyNH0.HtJOtI-SStvnDuvTDij7w4cVZy_TeeGQDsnSu74XFrw';
+        const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+        
+        // DOM元素
+        const documentList = document.getElementById('document-list');
+        const addDocumentBtn = document.getElementById('add-document');
+        const createFirstDocBtn = document.getElementById('create-first-doc');
+        const emptyState = document.getElementById('empty-state');
+        const editor = document.getElementById('editor');
+        const documentTitle = document.getElementById('document-title');
+        const documentContent = document.getElementById('document-content');
+        const charCount = document.getElementById('char-count');
+        const lastSaved = document.getElementById('last-saved');
+        const globalSaveStatus = document.getElementById('global-save-status');
+        const notification = document.getElementById('notification');
+        const themeToggle = document.getElementById('theme-toggle');
+        const contextMenu = document.getElementById('context-menu');
+        
+        // 数据管理
+        let documents = [];
+        let currentDocumentId = null;
+        let autoSaveTimer = null;
+        let rightClickedDocId = null;
+        let subscription = null; // Supabase实时订阅
+        
+        // 初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            loadThemePreference();
+            setupEventListeners();
+            loadDocuments();
+            setupRealtimeSubscription();
+        });
+        
+        // 设置事件监听器
+        function setupEventListeners() {
+            // 添加新文档按钮点击事件
+            addDocumentBtn.addEventListener('click', createNewDocument);
+            
+            // 创建第一个文档按钮
+            createFirstDocBtn.addEventListener('click', createNewDocument);
+            
+            // 标题和内容输入事件
+            documentTitle.addEventListener('input', handleContentChange);
+            documentContent.addEventListener('input', handleContentChange);
+            
+            // 主题切换
+            themeToggle.addEventListener('click', toggleTheme);
+            
+            // 右键菜单事件
+            document.addEventListener('contextmenu', handleContextMenu);
+            document.addEventListener('click', hideContextMenu);
+            
+            // 右键菜单选项点击事件
+            document.querySelector('.rename-option').addEventListener('click', renameDocument);
+            document.querySelector('.delete-option').addEventListener('click', deleteDocumentFromMenu);
+        }
+        
+        // 设置Supabase实时订阅
+        async function setupRealtimeSubscription() {
+            // 订阅文档表的变化
+            subscription = supabase
+                .channel('public:documents')
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'documents' },
+                    (payload) => {
+                        console.log('文档变化:', payload);
+                        loadDocuments(); // 重新加载文档列表
+                    }
+                )
+                .subscribe();
+        }
+        
+        // 处理右键菜单显示
+        function handleContextMenu(e) {
+            // 检查是否点击了文档项
+            const docItem = e.target.closest('[data-id]');
+            if (docItem) {
+                e.preventDefault();
+                rightClickedDocId = docItem.dataset.id;
+                
+                // 显示右键菜单并定位
+                contextMenu.classList.remove('hidden');
+                contextMenu.style.top = `${e.pageY}px`;
+                contextMenu.style.left = `${e.pageX}px`;
+                
+                // 防止菜单超出视口
+                const menuRect = contextMenu.getBoundingClientRect();
+                if (menuRect.right > window.innerWidth) {
+                    contextMenu.style.left = `${window.innerWidth - menuRect.width - 10}px`;
+                }
+                if (menuRect.bottom > window.innerHeight) {
+                    contextMenu.style.top = `${window.innerHeight - menuRect.height - 10}px`;
+                }
+            }
+        }
+        
+        // 隐藏右键菜单
+        function hideContextMenu() {
+            contextMenu.classList.add('hidden');
+            rightClickedDocId = null;
+        }
+        
+        // 重命名文档
+        function renameDocument() {
+            if (!rightClickedDocId) return;
+            
+            const doc = documents.find(d => d.id === rightClickedDocId);
+            if (!doc) return;
+            
+            const newTitle = prompt('请输入新标题:', doc.title);
+            if (newTitle !== null && newTitle.trim() !== '') {
+                updateDocument(rightClickedDocId, { title: newTitle.trim() })
+                    .then(success => {
+                        if (success) {
+                            showNotification('文档已重命名', 'success');
+                            // 如果重命名的是当前文档，更新标题输入框
+                            if (currentDocumentId === rightClickedDocId) {
+                                documentTitle.value = newTitle.trim();
+                            }
+                        }
+                    });
+            }
+            
+            hideContextMenu();
+        }
+        
+        // 从右键菜单删除文档
+        function deleteDocumentFromMenu() {
+            if (!rightClickedDocId) return;
+            deleteDocument(rightClickedDocId);
+            hideContextMenu();
+        }
+        
+        // 加载所有文档
+        async function loadDocuments() {
+            try {
+                const { data, error } = await supabase
+                    .from('documents')
+                    .select('*')
+                    .order('updated_at', { ascending: false });
+                
+                if (error) throw error;
+                
+                documents = data || [];
+                renderDocumentList();
+                
+                // 如果有文档且没有当前选中的文档，默认加载第一个
+                if (documents.length > 0 && !currentDocumentId) {
+                    switchDocument(documents[0].id);
+                }
+            } catch (e) {
+                console.error('加载文档失败:', e);
+                showNotification('加载文档失败', 'error');
+                documents = [];
+            }
+        }
+        
+        // 加载主题偏好
+        function loadThemePreference() {
+            const theme = localStorage.getItem('editorTheme');
+            if (theme === 'dark') {
+                document.documentElement.classList.add('dark');
+                themeToggle.innerHTML = '<i class="fa fa-sun-o"></i>';
+            } else {
+                document.documentElement.classList.remove('dark');
+                themeToggle.innerHTML = '<i class="fa fa-moon-o"></i>';
+            }
+        }
+        
+        // 渲染文档列表
+        function renderDocumentList() {
+            documentList.innerHTML = '';
+            
+            if (documents.length === 0) {
+                const emptyItem = document.createElement('div');
+                emptyItem.className = 'p-4 text-center text-gray-500 text-sm';
+                emptyItem.innerHTML = '<i class="fa fa-info-circle mr-1"></i> 没有文档，点击添加';
+                documentList.appendChild(emptyItem);
+                return;
+            }
+            
+            documents.forEach(doc => {
+                const docItem = document.createElement('div');
+                docItem.className = `flex items-center justify-between p-3 rounded-lg cursor-pointer group ${currentDocumentId === doc.id ? 'bg-sidebar-active text-white' : 'text-gray-300 sidebar-item-hover'}`;
+                docItem.dataset.id = doc.id;
+                
+                // 文档标题（截断显示）
+                const titleSpan = document.createElement('span');
+                titleSpan.className = 'truncate max-w-[80%]';
+                titleSpan.textContent = doc.title || '无标题文档';
+                
+                // 最后修改时间
+                const timeSpan = document.createElement('span');
+                timeSpan.className = 'text-xs opacity-0 group-hover:opacity-100 transition-opacity';
+                timeSpan.textContent = new Date(doc.updated_at).toLocaleTimeString();
+                
+                // 点击切换文档
+                docItem.addEventListener('click', () => {
+                    switchDocument(doc.id);
+                });
+                
+                docItem.appendChild(titleSpan);
+                docItem.appendChild(timeSpan);
+                documentList.appendChild(docItem);
+            });
+        }
+        
+        // 创建新文档 - 确保此功能可靠工作
+        async function createNewDocument() {
+            // 添加加载状态
+            const originalHtml = addDocumentBtn.innerHTML;
+            addDocumentBtn.disabled = true;
+            addDocumentBtn.innerHTML = '<i class="fa fa-spinner fa-spin text-green-400"></i>';
+            
+            try {
+                // 生成一个更有意义的默认标题
+                const timestamp = new Date().toLocaleString().replace(/[/:]/g, '-');
+                const newDoc = {
+                    title: `新文档 ${timestamp}`,
+                    content: '',
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString()
+                };
+                
+                const { data, error } = await supabase
+                    .from('documents')
+                    .insert([newDoc])
+                    .select();
+                
+                if (error) throw error;
+                
+                if (data && data.length > 0) {
+                    switchDocument(data[0].id);
+                    showNotification('已创建新文档', 'success');
+                }
+            } catch (e) {
+                console.error('创建文档失败:', e);
+                showNotification('创建文档失败', 'error');
+            } finally {
+                // 恢复按钮状态
+                addDocumentBtn.disabled = false;
+                addDocumentBtn.innerHTML = originalHtml;
+            }
+        }
+        
+        // 切换文档
+        async function switchDocument(id) {
+            // 保存当前文档（如果有）
+            if (currentDocumentId) {
+                await saveCurrentDocument();
+            }
+            
+            // 获取文档详情
+            try {
+                const { data, error } = await supabase
+                    .from('documents')
+                    .select('*')
+                    .eq('id', id)
+                    .single();
+                
+                if (error) throw error;
+                
+                // 更新当前文档ID
+                currentDocumentId = id;
+                
+                // 填充编辑器内容
+                documentTitle.value = data.title;
+                documentContent.value = data.content;
+                lastSaved.textContent = `最后保存: ${new Date(data.updated_at).toLocaleString()}`;
+                updateCharCount();
+                
+                // 显示编辑器，隐藏空状态
+                emptyState.classList.add('hidden');
+                editor.classList.remove('hidden');
+                
+                // 更新列表显示
+                renderDocumentList();
+                
+                // 聚焦到内容区
+                documentContent.focus();
+            } catch (e) {
+                console.error('切换文档失败:', e);
+                showNotification('切换文档失败', 'error');
+            }
+        }
+        
+        // 处理内容变化
+        function handleContentChange() {
+            updateCharCount();
+            
+            // 清除之前的自动保存计时器
+            if (autoSaveTimer) {
+                clearTimeout(autoSaveTimer);
+                updateGlobalSaveStatus('pending');
+            }
+            
+            // 1秒后自动保存
+            autoSaveTimer = setTimeout(() => {
+                if (currentDocumentId) {
+                    saveCurrentDocument();
+                }
+            }, 1000);
+        }
+        
+        // 保存当前文档
+        async function saveCurrentDocument() {
+            if (!currentDocumentId) return false;
+            
+            const updatedData = {
+                title: documentTitle.value || '无标题文档',
+                content: documentContent.value,
+                updated_at: new Date().toISOString()
+            };
+            
+            try {
+                const { error } = await supabase
+                    .from('documents')
+                    .update(updatedData)
+                    .eq('id', currentDocumentId);
+                
+                if (error) throw error;
+                
+                // 更新UI
+                lastSaved.textContent = `最后保存: ${new Date().toLocaleString()}`;
+                updateGlobalSaveStatus('saved');
+                renderDocumentList(); // 更新列表中的标题
+                return true;
+            } catch (e) {
+                console.error('保存文档失败:', e);
+                showNotification('保存文档失败', 'error');
+                return false;
+            }
+        }
+        
+        // 更新文档
+        async function updateDocument(id, data) {
+            try {
+                const updateData = {
+                    ...data,
+                    updated_at: new Date().toISOString()
+                };
+                
+                const { error } = await supabase
+                    .from('documents')
+                    .update(updateData)
+                    .eq('id', id);
+                
+                if (error) throw error;
+                return true;
+            } catch (e) {
+                console.error('更新文档失败:', e);
+                showNotification('更新文档失败', 'error');
+                return false;
+            }
+        }
+        
+        // 删除文档
+        async function deleteDocument(id) {
+            if (!confirm('确定要删除这个文档吗？此操作不可恢复，所有用户都将无法看到此文档。')) {
+                return;
+            }
+            
+            try {
+                const { error } = await supabase
+                    .from('documents')
+                    .delete()
+                    .eq('id', id);
+                
+                if (error) throw error;
+                
+                // 如果删除的是当前文档，需要切换
+                const wasCurrent = currentDocumentId === id;
+                
+                // 重置当前文档ID
+                if (wasCurrent) {
+                    currentDocumentId = null;
+                    
+                    // 重新加载文档列表
+                    await loadDocuments();
+                    
+                    // 如果还有文档，切换到第一个
+                    if (documents.length > 0) {
+                        switchDocument(documents[0].id);
+                    } else {
+                        // 没有文档了，显示空状态
+                        editor.classList.add('hidden');
+                        emptyState.classList.remove('hidden');
+                    }
+                }
+                
+                showNotification('文档已删除', 'info');
+            } catch (e) {
+                console.error('删除文档失败:', e);
+                showNotification('删除文档失败', 'error');
+            }
+        }
+        
+        // 更新字符计数
+        function updateCharCount() {
+            const count = documentContent.value.length;
+            charCount.textContent = `${count} 个字`;
+        }
+        
+        // 更新全局保存状态
+        function updateGlobalSaveStatus(status) {
+            const icon = globalSaveStatus.querySelector('i');
+            const text = globalSaveStatus.querySelector('span');
+            
+            switch(status) {
+                case 'pending':
+                    icon.className = 'fa fa-circle-o-notch fa-spin mr-1 text-yellow-500';
+                    text.textContent = '正在保存...';
+                    break;
+                case 'saved':
+                    icon.className = 'fa fa-check-circle mr-1 text-green-500';
+                    text.textContent = '已保存';
+                    break;
+                default:
+                    icon.className = 'fa fa-clock-o mr-1 text-gray-400';
+                    text.textContent = '自动保存中';
+            }
+        }
+        
+        // 显示通知
+        function showNotification(message, type = 'info') {
+            notification.innerHTML = '';
+            notification.className = 'fixed bottom-6 right-6 px-5 py-3 rounded-lg shadow-lg transform translate-y-0 opacity-100 transition-all duration-300 flex items-center gap-2 z-50';
+            
+            let icon = '';
+            switch(type) {
+                case 'success':
+                    notification.classList.add('bg-green-500', 'text-white');
+                    icon = '<i class="fa fa-check-circle"></i>';
+                    break;
+                case 'error':
+                    notification.classList.add('bg-red-500', 'text-white');
+                    icon = '<i class="fa fa-exclamation-circle"></i>';
+                    break;
+                case 'info':
+                    notification.classList.add('bg-blue-500', 'text-white');
+                    icon = '<i class="fa fa-info-circle"></i>';
+                    break;
+                default:
+                    notification.classList.add('bg-gray-700', 'text-white');
+                    icon = '<i class="fa fa-bell"></i>';
+            }
+            
+            notification.innerHTML = `${icon}${message}`;
+            
+            // 3秒后隐藏
+            setTimeout(() => {
+                notification.classList.remove('translate-y-0', 'opacity-100');
+                notification.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+        
+        // 切换主题
+        function toggleTheme() {
+            const icon = themeToggle.querySelector('i');
+            if (document.documentElement.classList.contains('dark')) {
+                document.documentElement.classList.remove('dark');
+                icon.classList.remove('fa-sun-o');
+                icon.classList.add('fa-moon-o');
+                localStorage.setItem('editorTheme', 'light');
+                showNotification('已切换到浅色模式', 'info');
+            } else {
+                document.documentElement.classList.add('dark');
+                icon.classList.remove('fa-moon-o');
+                icon.classList.add('fa-sun-o');
+                localStorage.setItem('editorTheme', 'dark');
+                showNotification('已切换到深色模式', 'info');
+            }
+        }
+        
+        // 页面关闭前确保保存
+        window.addEventListener('beforeunload', async (e) => {
+            if (currentDocumentId) {
+                await saveCurrentDocument();
+            }
+            
+            // 取消订阅
+            if (subscription) {
+                supabase.removeChannel(subscription);
+            }
+        });
+    </script>
+</body>
+</html>
